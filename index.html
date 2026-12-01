@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#f7f7f5">
+  <meta name="description" content="Sonsuz tuval üzerinde çalışan, tarayıcı tabanlı çizim uygulaması.">
+  <title>Çizim — Sonsuz Tuval</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233b5bdb'/%3E%3Cpath d='M17 46l7-2 23-23-5-5-23 23-2 7z' fill='%23fff'/%3E%3C/svg%3E">
+  <script>
+    // İlk boyamadan önce kayıtlı temayı uygula: açılışta renk sıçraması olmasın.
+    (function () {
+      try {
+        var stored = JSON.parse(localStorage.getItem("cizim.v1.theme"));
+        var theme = stored === "dark" || stored === "light"
+          ? stored
+          : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", theme === "dark" ? "#131316" : "#f7f7f5");
+      } catch (error) {
+        /* depolama kapalıysa varsayılan tema kullanılır */
+      }
+    })();
+
+    // Betik yüklenemezse açılış ekranı sonsuza kadar dönmesin.
+    window.addEventListener("error", function (event) {
+      if (!event.target || event.target.tagName !== "SCRIPT") return;
+      var loading = document.getElementById("app-loading");
+      if (!loading || loading.classList.contains("is-hidden")) return;
+      loading.classList.add("is-error");
+      var spinner = loading.querySelector(".app-loading__spinner");
+      if (spinner) spinner.remove();
+      var text = loading.querySelector(".app-loading__text");
+      if (text) text.textContent = "Uygulama yüklenemedi. Sayfayı yenileyip tekrar deneyin.";
+    }, true);
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <div id="app-loading" class="app-loading" role="status" aria-live="polite">
+      <div class="app-loading__brand">Çizim</div>
+      <div class="app-loading__spinner" aria-hidden="true"></div>
+      <span class="app-loading__text">Tuval hazırlanıyor…</span>
+    </div>
+
+    <!-- Alt katman: tamamlanmış çizimler ve ızgara -->
+    <canvas id="scene-canvas" class="canvas canvas--scene" aria-hidden="true"></canvas>
+    <!-- Üst katman: aktif çizim, seçim, silgi ve lazer önizlemeleri -->
+    <canvas id="overlay-canvas" class="canvas canvas--overlay" aria-label="Çizim tuvali"></canvas>
+
+    <header id="toolbar" class="toolbar" role="toolbar" aria-label="Çizim araç çubuğu">
+      <div id="toolbar-scroll" class="toolbar-scroll"></div>
+    </header>
+
+    <div id="settings-panel" class="settings-panel" role="dialog" aria-modal="false"
+         aria-label="Araç ayarları" hidden></div>
+
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+    <div id="sr-status" class="sr-only" aria-live="polite"></div>
+
+    <noscript>
+      <div class="noscript">Bu uygulamayı kullanmak için tarayıcınızda JavaScript'i etkinleştirin.</div>
+    </noscript>
+  </div>
+
+  <script type="module" src="script.js"></script>
+</body>
+</html>
