@@ -19,6 +19,7 @@ export const STORAGE_KEYS = {
   theme: "cizim.v1.theme",
   view: "cizim.v1.view",
   sync: "cizim.v1.sync",
+  fingerDrawing: "cizim.v1.fingerDrawing",
 };
 
 /** Renkler başlangıçta tam siyah; koyu temada tam siyah beyaza çevrilir. */
@@ -111,7 +112,10 @@ export const TOOL_SHORTCUT_ORDER = Object.entries(TOOL_SHORTCUTS)
   .sort((a, b) => Number(a[1]) - Number(b[1]))
   .map(([tool]) => tool);
 
-/** Araç çubuğu sırası spesifikasyondaki sırayla birebir aynıdır. */
+/**
+ * Araç çubuğu. Spesifikasyondaki 13 öğenin sırası korunur; sona cihaz bazlı
+ * "Parmakla Çizim" anahtarı eklenmiştir.
+ */
 export const TOOLBAR_ITEMS = [
   { id: "pen", kind: "tool", label: "Tükenmez", groupStart: false },
   { id: "fountain", kind: "tool", label: "Dolma", groupStart: false },
@@ -126,6 +130,7 @@ export const TOOLBAR_ITEMS = [
   { id: "redo", kind: "redo", label: "İleri Al", groupStart: false },
   { id: "theme", kind: "theme", label: "Tema", groupStart: true },
   { id: "sync", kind: "sync", label: "Senkron Ayarı", groupStart: false },
+  { id: "finger", kind: "finger", label: "Parmakla Çizim", groupStart: true },
 ];
 
 export const THEME_META = {

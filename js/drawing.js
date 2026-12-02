@@ -230,7 +230,7 @@ export function computeObjectBBox(object) {
   let padding = thickness / 2 + 2;
 
   if (object.tool === "highlighter") padding = thickness / 2 + 2;
-  if (object.tool === "fountain") padding = thickness * 0.9 + 2;
+  if (object.tool === "fountain") padding = thickness * 1.2 + 2;
   if (object.tool === "shapes") {
     padding = thickness / 2 + 2;
     if (settings.type === "arrow") padding = Math.max(padding, thickness * 4.5);
@@ -305,15 +305,27 @@ function fountainSettings(settings) {
   };
 }
 
+function fallbackFountainPath(points) {
+  const path = buildSmoothPath(points);
+  // Bu yolda alan yoktur; çizim sırasında dolgu yerine stroke kullanılır.
+  path._strokeFallback = true;
+  return path;
+}
+
 export function buildFountainPath(points, settings) {
   if (!points || points.length === 0) return new Path2D();
 
   // perfect-freehand yoksa güvenli yedek: yumuşak, sabit kalınlıklı çizgi.
   if (!getStroke) {
-    return buildSmoothPath(points);
+    return fallbackFountainPath(points);
   }
 
   try {
+    const thickness = Math.max(0.6, Number(settings.thickness) || 4);
+    if (isClosedFountainStroke(points, thickness)) {
+      return buildClosedFountainPath(points, thickness, settings);
+    }
+
     const input = points.map((point) => [
       point.x,
       point.y,
@@ -321,7 +333,7 @@ export function buildFountainPath(points, settings) {
     ]);
     const outline = getStroke(input, fountainSettings(settings));
     const path = new Path2D();
-    if (outline.length === 0) return buildSmoothPath(points);
+    if (outline.length === 0) return fallbackFountainPath(points);
 
     // perfect-freehand bir çokgen döndürür. Noktalar arasını düz çizgiyle
     // birleştirmek yüksek yakınlaştırmada köşeli görünür; konturu kapalı
@@ -340,8 +352,112 @@ export function buildFountainPath(points, settings) {
     return path;
   } catch (error) {
     console.warn("[cizim] Dolma kalem geometrisi üretilemedi.", error);
-    return buildSmoothPath(points);
+    return fallbackFountainPath(points);
   }
+}
+
+function isClosedFountainStroke(points, thickness) {
+  if (!points || points.length < 4) return false;
+  const first = points[0];
+  const last = points[points.length - 1];
+  const gap = Math.hypot(last.x - first.x, last.y - first.y);
+  return gap <= Math.max(1.2, thickness * 0.6);
+}
+
+/** Kapalı bir nokta dizisini quadratic eğrilerle kesintisiz kapatır. */
+function appendSmoothClosedLoop(path, points) {
+  const count = points.length;
+  if (count < 3) return;
+  const first = points[0];
+  const last = points[count - 1];
+  path.moveTo((last.x + first.x) / 2, (last.y + first.y) / 2);
+  for (let index = 0; index < count; index += 1) {
+    const current = points[index];
+    const next = points[(index + 1) % count];
+    path.quadraticCurveTo(
+      current.x,
+      current.y,
+      (current.x + next.x) / 2,
+      (current.y + next.y) / 2,
+    );
+  }
+  path.closePath();
+}
+
+/**
+ * Başlangıç ve bitişi birleşen dolma kalem çizgileri için gerçek halka
+ * geometrisi. perfect-freehand'in iki uç kapağı dikiş noktasında üst üste
+ * binerek çıkıntı/çentik oluşturuyordu; burada merkez hattı kapalı kabul
+ * edilip iç/dış ofset eğrileri tek parça halka olarak üretilir.
+ */
+function buildClosedFountainPath(points, thickness, settings) {
+  const center = points.map((point) => ({
+    x: point.x,
+    y: point.y,
+    p: settings.pressure && Number.isFinite(point.p) ? clamp(point.p, 0, 1) : 0.5,
+  }));
+  // Son nokta başlangıca çok yakınsa kapanışı merkez hattı sağlar.
+  center.pop();
+
+  if (center.length < 3) return fallbackFountainPath(points);
+
+  // Çevresi kalınlığa göre çok küçük olan halkalarda ofset geometrisi
+  // kırılabilir; güvenli yedek olarak normal çizgiye dön.
+  let perimeter = 0;
+  for (let index = 0; index < center.length; index += 1) {
+    const current = center[index];
+    const next = center[(index + 1) % center.length];
+    perimeter += Math.hypot(next.x - current.x, next.y - current.y);
+  }
+  if (perimeter < thickness * 3.2) return fallbackFountainPath(points);
+
+  const thinning = settings.pressure ? 0.58 : 0;
+  let radii = center.map((point) => (
+    thickness * (0.5 - thinning * (0.5 - point.p))
+  ));
+
+  // Basınç gürültüsünü ve başlangıç/bitiş basınç farkını halka boyunca
+  // yumuşat. Aksi hâlde dikiş noktasında ani genişlik değişimi çentik yapar.
+  const radiusWindow = Math.max(1, Math.round(center.length * 0.07));
+  for (let pass = 0; pass < 2; pass += 1) {
+    const nextRadii = radii.map((_, index) => {
+      let weighted = 0;
+      let totalWeight = 0;
+      for (let offset = -radiusWindow; offset <= radiusWindow; offset += 1) {
+        const weight = radiusWindow + 1 - Math.abs(offset);
+        weighted += radii[(index + offset + radii.length) % radii.length] * weight;
+        totalWeight += weight;
+      }
+      return weighted / totalWeight;
+    });
+    radii = nextRadii;
+  }
+
+  const outer = [];
+  const inner = [];
+  for (let index = 0; index < center.length; index += 1) {
+    const previous = center[(index - 1 + center.length) % center.length];
+    const current = center[index];
+    const next = center[(index + 1) % center.length];
+    let dx = next.x - previous.x;
+    let dy = next.y - previous.y;
+    const length = Math.hypot(dx, dy) || 1;
+    dx /= length;
+    dy /= length;
+    const nx = -dy;
+    const ny = dx;
+    const radius = Math.max(0.2, radii[index]);
+    outer.push({ x: current.x + nx * radius, y: current.y + ny * radius });
+    inner.push({ x: current.x - nx * radius, y: current.y - ny * radius });
+  }
+
+  const path = new Path2D();
+  appendSmoothClosedLoop(path, outer);
+  appendSmoothClosedLoop(path, inner.slice().reverse());
+  // Yön bağımsız halka: hangi ofsetin dışta olduğuna bakmadan evenodd
+  // kuralı iki kapalı eğri arasındaki bandı doldurur.
+  path._fillRule = "evenodd";
+  return path;
 }
 
 export function buildShapePath(object) {
@@ -451,13 +567,15 @@ export function drawObject(ctx, object, theme, options = {}) {
   ctx.lineWidth = thickness;
 
   if (object.tool === "fountain") {
-    if (freehandAvailable) {
-      ctx.fillStyle = color;
-      ctx.fill(path, "nonzero");
-    } else {
-      // Kütüphane yüklenemediyse dolma kalem sabit kalınlıkla çizilir.
+    if (path._strokeFallback) {
+      // Kütüphane yüklenemediği veya geometri üretilemediği durumda
+      // dolma kalem sabit kalınlıkta yumuşak çizgiye düşer.
+      applyStrokeStyle(ctx);
       ctx.lineWidth = thickness;
       ctx.stroke(path);
+    } else {
+      ctx.fillStyle = color;
+      ctx.fill(path, path._fillRule || "nonzero");
     }
   } else if (object.tool === "highlighter") {
     // Tek ve sürekli bir yol: aynı çizgi üzerinden birden çok kez geçmek
@@ -524,10 +642,10 @@ export function drawLiveStroke(ctx, stroke, theme) {
     ctx.shadowBlur = 0;
   } else if (tool === "fountain") {
     const path = buildFountainPath(points, settings);
-    if (freehandAvailable) {
-      ctx.fill(path, "nonzero");
-    } else {
+    if (path._strokeFallback) {
       ctx.stroke(path);
+    } else {
+      ctx.fill(path, path._fillRule || "nonzero");
     }
   } else if (tool === "highlighter") {
     ctx.globalAlpha = clamp(settings.opacity, 0.02, 1);
@@ -560,8 +678,9 @@ export function translateObject(object, dx, dy, round = true) {
 function strokeHitTest(object, point, tolerance) {
   const points = object.points;
   const thickness = Number(object.settings.thickness) || 2;
-  // Dolma kalemde basınç inceltmesi kenarları daraltabilir; taban yarıçap yeterli.
-  const reach = thickness / 2 + tolerance;
+  // Dolma kalemde güçlü basınç, konturu taban yarıçaptan daha geniş yapar.
+  const strokeRadius = object.tool === "fountain" ? thickness * 0.85 : thickness / 2;
+  const reach = strokeRadius + tolerance;
   if (points.length === 1) {
     return Math.hypot(points[0].x - point.x, points[0].y - point.y) <= reach;
   }

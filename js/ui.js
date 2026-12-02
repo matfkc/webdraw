@@ -18,6 +18,7 @@ import {
   setActiveTool,
   setSyncConfig,
   state,
+  toggleFingerDrawing,
   toggleTheme,
   undo,
   updateGrid,
@@ -95,6 +96,8 @@ function buildToolbar() {
       pressed = ` aria-pressed="${state.activeTool === item.id}"`;
     } else if (item.kind === "grid") {
       pressed = ` aria-pressed="${state.grid.enabled}"`;
+    } else if (item.kind === "finger") {
+      pressed = ` aria-pressed="${state.fingerDrawing}"`;
     } else if (item.kind === "undo" || item.kind === "redo") {
       const history = getHistoryState();
       const inactive = item.kind === "undo" ? !history.canUndo : !history.canRedo;
@@ -150,6 +153,13 @@ function updateToolbar() {
       button.innerHTML = svgIcon(toDark ? "moon" : "sun");
       button.setAttribute("aria-label", toDark ? "Karanlık temaya geç" : "Aydınlık temaya geç");
       button.title = toDark ? "Karanlık temaya geç" : "Aydınlık temaya geç";
+    } else if (kind === "finger") {
+      const enabled = state.fingerDrawing;
+      button.setAttribute("aria-pressed", String(enabled));
+      button.title = enabled
+        ? "Parmakla çizim açık · kapatmak için dokun"
+        : "Parmakla çizim kapalı · açmak için dokun";
+      button.setAttribute("aria-label", "Parmakla Çizim");
     }
   }
   updateToolbarScrollHint();
@@ -723,6 +733,11 @@ function bindToolbarEvents() {
       } else {
         openPanel("sync", button);
       }
+      return;
+    }
+    if (kind === "finger") {
+      closePanel();
+      toggleFingerDrawing();
     }
   });
 }
@@ -782,6 +797,17 @@ function bindStoreEvents() {
     updateSyncFieldsUI();
   });
 
+  on("finger-drawing-changed", (enabled) => {
+    updateToolbar();
+    showToast(
+      enabled
+        ? "Parmakla çizim açıldı. Tek parmak aktif aracı kullanır; iki parmakla kaydırıp yakınlaştırabilirsiniz."
+        : "Parmakla çizim kapalı. Tek parmak tuvali kaydırır.",
+      "info",
+      4200,
+    );
+  });
+
   on("gist-loaded", ({ needsToken }) => {
     if (needsToken) {
       showToast("Gist bağlantısı alındı. Erişmek için GitHub token'ı girin.", "info", 5200);
@@ -829,8 +855,11 @@ export function initUI() {
       /* depolama kapalıysa ipucu yine gösterilebilir */
     }
     if (!hintSeen) {
+      const hint = state.fingerDrawing
+        ? "Tek parmak çizer; iki parmak kaydırır ve yakınlaştırır."
+        : "Tuvali kaydırmak için bir parmak, yakınlaştırmak için iki parmak kullanın.";
       window.setTimeout(() => {
-        showToast("Tuvali kaydırmak için bir parmak, yakınlaştırmak için iki parmak kullanın.", "info", 5200);
+        showToast(hint, "info", 5200);
       }, 1200);
     }
   }

@@ -93,6 +93,8 @@ export const state = {
     gistId: "",
     autoSync: true,
   },
+  /** Tek parmak dokunuşunun çizim yapıp yapmayacağı (cihaz bazlı). */
+  fingerDrawing: false,
   pointerActive: false,
   docUpdatedAt: 0,
   lastSavedAt: 0,
@@ -238,6 +240,10 @@ function persistSync() {
   saveJSON(STORAGE_KEYS.sync, state.sync);
 }
 
+function persistFingerDrawing() {
+  saveJSON(STORAGE_KEYS.fingerDrawing, state.fingerDrawing);
+}
+
 const persistViewSoon = debounce(() => {
   saveJSON(STORAGE_KEYS.view, state.view);
 }, 450);
@@ -256,6 +262,7 @@ export function saveAllNow() {
   persistGrid();
   persistTheme();
   persistSync();
+  persistFingerDrawing();
 }
 
 /* --------------------------------------------------------------------------
@@ -284,6 +291,9 @@ export function initStore() {
 
   // Eşitleme yapılandırması
   state.sync = sanitizeSync(loadJSON(STORAGE_KEYS.sync, null));
+
+  // Parmakla çizim tercihi (cihaz bazlı)
+  state.fingerDrawing = loadJSON(STORAGE_KEYS.fingerDrawing, false) === true;
 
   // Çizim belgesi
   const rawDoc = loadJSON(STORAGE_KEYS.objects, null);
@@ -385,6 +395,18 @@ export function setTheme(theme) {
 
 export function toggleTheme() {
   setTheme(state.theme === "dark" ? "light" : "dark");
+}
+
+export function setFingerDrawing(enabled) {
+  const next = Boolean(enabled);
+  if (state.fingerDrawing === next) return;
+  state.fingerDrawing = next;
+  persistFingerDrawing();
+  emit("finger-drawing-changed", next);
+}
+
+export function toggleFingerDrawing() {
+  setFingerDrawing(!state.fingerDrawing);
 }
 
 export function updateToolSetting(tool, key, value) {

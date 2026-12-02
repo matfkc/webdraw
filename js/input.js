@@ -175,6 +175,51 @@ function clearTransientOverlays() {
   eraserSceneDirty = false;
 }
 
+const TOOL_INTERACTION_KINDS = new Set([
+  "draw",
+  "erase",
+  "lasso",
+  "move",
+  "shape",
+  "polygon-tap",
+]);
+
+function isToolInteraction(candidate) {
+  return Boolean(candidate && TOOL_INTERACTION_KINDS.has(candidate.kind));
+}
+
+/**
+ * İkinci parmak geldiğinde tek parmakla başlayan çizim/seçim işlemini
+ * kalıcı hâle getirmeden geri alır ve pinch hareketine geçişe izin verir.
+ */
+function abortTouchToolInteraction() {
+  if (!interaction || !isToolInteraction(interaction)) return;
+
+  const kind = interaction.kind;
+  if (kind === "draw") {
+    state.transient.activeStroke = null;
+  } else if (kind === "erase") {
+    state.transient.eraser.hits = new Set();
+    state.transient.eraser.point = null;
+    eraserSceneDirty = false;
+  } else if (kind === "lasso") {
+    const previousSelection = state.transient.lasso?.previousSelection;
+    state.transient.lasso = null;
+    if (previousSelection) setSelection(previousSelection);
+  } else if (kind === "move") {
+    state.transient.drag = null;
+  } else if (kind === "shape") {
+    state.transient.shapeDraft = null;
+    state.transient.snapPoint = null;
+  }
+
+  interaction = null;
+  pendingSamples = [];
+  updatePointerActive();
+  updateCursor();
+  requestRender({ scene: true, overlay: true });
+}
+
 function cancelAllPointerState() {
   pointers.clear();
   interaction = null;
@@ -424,6 +469,13 @@ function handleTouchEnd() {
   }
 
   if (touches.length === 1) {
+    if (state.fingerDrawing) {
+      // Pinch bittikten sonra kalan parmak yeni bir çizim başlatmasın.
+      interaction = null;
+      updatePointerActive();
+      updateCursor();
+      return;
+    }
     // Pinch bitti; kalan parmakla kaydırmaya devam et.
     startTouchPan(touches[0]);
     setPointerActive(true);
@@ -552,12 +604,14 @@ function finishErase() {
    -------------------------------------------------------------------------- */
 
 function startLasso(event, world, additive = false) {
+  const previousSelection = new Set(state.selectedIds);
   const baseSelection = additive ? new Set(state.selectedIds) : new Set();
   if (!additive) clearSelection();
   state.transient.lasso = {
     points: [{ x: world.x, y: world.y }],
     additive,
     baseSelection,
+    previousSelection,
   };
   interaction = {
     kind: "lasso",
@@ -795,6 +849,38 @@ function removeLastPolygonVertex() {
    Pointer olayları
    -------------------------------------------------------------------------- */
 
+/** Aktif aracın etkileşimini verilen pointer olayıyla başlatır. */
+function beginToolInteraction(event, world) {
+  const tool = state.activeTool;
+
+  if (tool === "eraser") {
+    startErase(event, world);
+  } else if (tool === "lasso") {
+    const tolerance = 6 / state.view.scale;
+    const topmost = topmostSelectableAt(state.objects, world, tolerance);
+    const additive = event.shiftKey;
+    if (!additive && topmost && state.selectedIds.has(topmost.id)) {
+      startMoveSelection(event, world);
+    } else {
+      startLasso(event, world, additive);
+    }
+  } else if (tool === "shapes") {
+    if (currentShapeType() === "polygon") {
+      interaction = {
+        kind: "polygon-tap",
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        startScreen: canvasPoint(event),
+        world,
+      };
+    } else {
+      startShape(event, world);
+    }
+  } else {
+    startDraw(event, world);
+  }
+}
+
 function onPointerDown(event) {
   if (event.pointerType === "mouse" && event.button > 2) return;
   if (event.pointerType === "mouse" && event.button === 2) return;
@@ -831,8 +917,15 @@ function onPointerDown(event) {
     event.preventDefault();
     const touches = activeTouches();
     if (touches.length === 1) {
-      startTouchPan(touches[0]);
+      if (state.fingerDrawing) {
+        beginToolInteraction(event, eventWorld(event));
+      } else {
+        startTouchPan(touches[0]);
+      }
     } else if (touches.length === 2) {
+      if (state.fingerDrawing && isToolInteraction(interaction)) {
+        abortTouchToolInteraction();
+      }
       beginPinch();
     }
     return;
@@ -848,35 +941,7 @@ function onPointerDown(event) {
   if (event.pointerType === "mouse" && event.button !== 0) return;
 
   event.preventDefault();
-  const world = eventWorld(event);
-  const tool = state.activeTool;
-
-  if (tool === "eraser") {
-    startErase(event, world);
-  } else if (tool === "lasso") {
-    const tolerance = 6 / state.view.scale;
-    const topmost = topmostSelectableAt(state.objects, world, tolerance);
-    const additive = event.shiftKey;
-    if (!additive && topmost && state.selectedIds.has(topmost.id)) {
-      startMoveSelection(event, world);
-    } else {
-      startLasso(event, world, additive);
-    }
-  } else if (tool === "shapes") {
-    if (currentShapeType() === "polygon") {
-      interaction = {
-        kind: "polygon-tap",
-        pointerId: event.pointerId,
-        pointerType: event.pointerType,
-        startScreen: canvasPoint(event),
-        world,
-      };
-    } else {
-      startShape(event, world);
-    }
-  } else {
-    startDraw(event, world);
-  }
+  beginToolInteraction(event, eventWorld(event));
 }
 
 function onPointerMove(event) {
@@ -893,6 +958,11 @@ function onPointerMove(event) {
       movePinch();
     } else if (interaction?.kind === "touch-pan") {
       moveTouchPan();
+    } else if (
+      isToolInteraction(interaction) &&
+      interaction.pointerId === event.pointerId
+    ) {
+      queueMoveSamples(event);
     }
     return;
   }
@@ -950,11 +1020,62 @@ function onPointerMove(event) {
   }
 }
 
+/** Aktif araç etkileşimini son pointer konumuyla tamamlar. */
+function finishToolInteraction(event) {
+  if (!interaction) return;
+  const current = interaction;
+
+  // Son pointer konumunu da işle (bazı tarayıcılar son hareketi coalesce eder).
+  pendingSamples.push({
+    clientX: event.clientX,
+    clientY: event.clientY,
+    pressure: event.pressure,
+    pointerType: event.pointerType,
+    shiftKey: event.shiftKey,
+  });
+  flushPointerSamples();
+
+  const kind = current.kind;
+  if (kind === "draw") {
+    finishDraw();
+    interaction = null;
+  } else if (kind === "erase") {
+    finishErase();
+  } else if (kind === "lasso") {
+    finishLasso(event);
+  } else if (kind === "move") {
+    finishMoveSelection();
+  } else if (kind === "shape") {
+    finishShape(event);
+  } else if (kind === "polygon-tap") {
+    const screen = canvasPoint(event);
+    const moved = Math.hypot(
+      screen.x - current.startScreen.x,
+      screen.y - current.startScreen.y,
+    );
+    interaction = null;
+    if (moved < 6) {
+      handlePolygonTap(event, eventWorld(event));
+    }
+  }
+
+  updatePointerActive();
+  updateCursor();
+}
+
 function onPointerUp(event) {
   updateCanvasRect();
   pointers.delete(event.pointerId);
 
   if (event.pointerType === "touch") {
+    if (
+      isToolInteraction(interaction) &&
+      interaction.pointerId === event.pointerId
+    ) {
+      finishToolInteraction(event);
+      if (pointers.size === 0) setPointerActive(false);
+      return;
+    }
     handleTouchEnd();
     if (pointers.size === 0) setPointerActive(false);
     return;
@@ -965,42 +1086,13 @@ function onPointerUp(event) {
     return;
   }
 
-  // Son pointer konumunu da işle (bazı tarayıcılar son hareketi coalesce eder).
-  if (interaction.kind !== "pan") {
-    pendingSamples.push({
-      clientX: event.clientX,
-      clientY: event.clientY,
-      pressure: event.pressure,
-      pointerType: event.pointerType,
-      shiftKey: event.shiftKey,
-    });
-  }
-  flushPointerSamples();
-  const kind = interaction.kind;
-
-  if (kind === "draw") {
-    finishDraw();
-    interaction = null;
-    updatePointerActive();
-  } else if (kind === "erase") {
-    finishErase();
-  } else if (kind === "lasso") {
-    finishLasso(event);
-  } else if (kind === "move") {
-    finishMoveSelection();
-  } else if (kind === "shape") {
-    finishShape(event);
-  } else if (kind === "polygon-tap") {
-    const startScreen = interaction.startScreen;
-    const screen = canvasPoint(event);
-    const moved = Math.hypot(screen.x - startScreen.x, screen.y - startScreen.y);
-    interaction = null;
-    if (moved < 6) {
-      handlePolygonTap(event, eventWorld(event));
-    }
-    updatePointerActive();
-  } else if (kind === "pan") {
+  if (interaction.kind === "pan") {
     finishPan();
+  } else if (isToolInteraction(interaction)) {
+    finishToolInteraction(event);
+  } else {
+    interaction = null;
+    updatePointerActive();
   }
 }
 
@@ -1008,6 +1100,16 @@ function onPointerCancel(event) {
   pointers.delete(event.pointerId);
 
   if (event.pointerType === "touch") {
+    if (isToolInteraction(interaction) && interaction.pointerId === event.pointerId) {
+      abortTouchToolInteraction();
+      if (activeTouches().length === 0) {
+        state.transient.panning = false;
+        endPanSnapshot();
+      }
+      updatePointerActive();
+      return;
+    }
+
     if (activeTouches().length === 0) {
       state.transient.panning = false;
       interaction = null;
@@ -1261,6 +1363,17 @@ export function initInput(canvasElement) {
 
   on("selection-changed", () => {
     if (state.selectedIds.size === 0) hoveringSelected = false;
+    updateCursor();
+  });
+
+  on("finger-drawing-changed", (enabled) => {
+    if (
+      !enabled &&
+      isToolInteraction(interaction) &&
+      interaction.pointerType === "touch"
+    ) {
+      abortTouchToolInteraction();
+    }
     updateCursor();
   });
 

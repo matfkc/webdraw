@@ -27,6 +27,7 @@ kök dizini seçmeniz yeterlidir. Build/bundler adımı yoktur.
 - Komut tabanlı geri al / ileri al
 - Açık/koyu tema (siyah–beyaz renk ters çevirme)
 - Yerel kalıcılık (`localStorage`)
+- Parmakla çizim modu (cihaz bazlı, kalıcı)
 - GitHub Gist ile isteğe bağlı iki yönlü eşitleme
 
 ## Kontroller
@@ -47,12 +48,14 @@ kök dizini seçmeniz yeterlidir. Build/bundler adımı yoktur.
 
 ### Dokunmatik
 
-- **Tek parmak:** kaydırma
-- **İki parmak:** yakınlaştırma
-- **Kalem (stylus):** çizim
+- **Parmakla Çizim kapalı:** tek parmak kaydırır, iki parmak yakınlaştırır.
+- **Parmakla Çizim açık:** tek parmak aktif araçla çizer; iki parmak kaydırır ve yakınlaştırır.
+- **Kalem (stylus):** her iki modda da çizer.
 
-Dokunmatikte tek parmak, çizim yerine tuvali kaydırır. Çizim için stylus
-kullanılmalıdır.
+Araç çubuğunun sonundaki **Parmakla Çizim** düğmesi bu davranışı açar/kapatır.
+Tercih cihaz bazında saklanır ve diğer cihazlarla eşitlenmez. İki parmaklı
+hareket başladığında tek parmakla başlayan çizim kalıcı hâle getirilmeden
+iptal edilir; böylece yakınlaştırma sırasında yanlışlıkla çizim oluşmaz.
 
 ### Araç ayarları
 
